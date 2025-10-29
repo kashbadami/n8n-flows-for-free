@@ -1,0 +1,352 @@
+{
+  "name": "CT Business Lookup & Phone Enrichment",
+  "nodes": [
+    {
+      "parameters": {
+        "filePath": "={{ $json.filePath }}",
+        "options": {
+          "headerRow": true
+        }
+      },
+      "id": "read-excel",
+      "name": "Read Excel File",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "notes": "Upload your Excel file with business/owner names"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.businessName }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "check-has-business-name",
+      "name": "Has Business Name?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "notes": "Check if row has a business name (needs lookup)"
+    },
+    {
+      "parameters": {
+        "url": "https://data.ct.gov/resource/82jz-vnge.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$where",
+              "value": "=upper(business_name) LIKE upper('%{{ $json.businessName }}%')"
+            },
+            {
+              "name": "$limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "lookup-ct-business",
+      "name": "Lookup CT Business (Socrata API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 200],
+      "notes": "Search CT state business directory using Socrata API",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1",
+          "name": "Socrata API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "business-name-assign",
+              "name": "businessName",
+              "value": "={{ $json.businessName }}",
+              "type": "string"
+            },
+            {
+              "id": "owner-name-assign",
+              "name": "ownerName",
+              "value": "={{ $json.principal_name || $json.agent_name || $json.ownerName }}",
+              "type": "string"
+            },
+            {
+              "id": "original-row-assign",
+              "name": "originalRow",
+              "value": "={{ $('Read Excel File').item.json }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-owner-name",
+      "name": "Extract Owner Name",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [850, 200],
+      "notes": "Extract owner name from CT business lookup response"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "owner-name-passthrough",
+              "name": "ownerName",
+              "value": "={{ $json.ownerName }}",
+              "type": "string"
+            },
+            {
+              "id": "original-row-passthrough",
+              "name": "originalRow",
+              "value": "={{ $json }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "passthrough-owner-name",
+      "name": "Use Existing Owner Name",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [650, 400],
+      "notes": "Use owner name from Excel if no business name to lookup"
+    },
+    {
+      "parameters": {},
+      "id": "merge-paths",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [1050, 300],
+      "notes": "Combine both paths (looked up and passthrough)"
+    },
+    {
+      "parameters": {
+        "url": "https://api.enformion.com/api/v1/search/person",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "name",
+              "value": "={{ $json.ownerName }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "lookup-phone-enformion",
+      "name": "Lookup Phone (EnformionGO)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 300],
+      "notes": "Search for phone number using EnformionGO API",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "EnformionGO API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "final-business-name",
+              "name": "businessName",
+              "value": "={{ $json.originalRow.businessName || $json.businessName }}",
+              "type": "string"
+            },
+            {
+              "id": "final-owner-name",
+              "name": "ownerName",
+              "value": "={{ $json.ownerName }}",
+              "type": "string"
+            },
+            {
+              "id": "final-phone",
+              "name": "phoneNumber",
+              "value": "={{ $json.phones?.[0]?.number || $json.phone || 'Not Found' }}",
+              "type": "string"
+            },
+            {
+              "id": "all-original-columns",
+              "name": "originalData",
+              "value": "={{ $json.originalRow }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "format-final-output",
+      "name": "Format Final Output",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.2,
+      "position": [1450, 300],
+      "notes": "Combine all data: original + owner + phone"
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "options": {
+          "fileFormat": "xlsx",
+          "headerRow": true
+        }
+      },
+      "id": "create-excel-output",
+      "name": "Create Excel Output",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [1650, 300],
+      "notes": "Generate enriched Excel file with owner names and phone numbers"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "enriched_business_data.xlsx",
+        "options": {}
+      },
+      "id": "save-file",
+      "name": "Save Enriched File",
+      "type": "n8n-nodes-base.writeFile",
+      "typeVersion": 1,
+      "position": [1850, 300],
+      "notes": "Save the final enriched Excel file"
+    }
+  ],
+  "connections": {
+    "Read Excel File": {
+      "main": [
+        [
+          {
+            "node": "Has Business Name?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Business Name?": {
+      "main": [
+        [
+          {
+            "node": "Lookup CT Business (Socrata API)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Existing Owner Name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup CT Business (Socrata API)": {
+      "main": [
+        [
+          {
+            "node": "Extract Owner Name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Owner Name": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Existing Owner Name": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Lookup Phone (EnformionGO)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Phone (EnformionGO)": {
+      "main": [
+        [
+          {
+            "node": "Format Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Final Output": {
+      "main": [
+        [
+          {
+            "node": "Create Excel Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Excel Output": {
+      "main": [
+        [
+          {
+            "node": "Save Enriched File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-10-29T00:00:00.000Z",
+  "versionId": "1"
+}
